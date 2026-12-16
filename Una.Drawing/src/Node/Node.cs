@@ -518,8 +518,13 @@ public partial class Node : IDisposable
             TagsList = ParentNode.TagsList;
         }
 
-        foreach (Node child in _childNodes.ToArray()) {
-            child.InheritTagsFromParent();
+        Node[] children = RentChildSnapshot(out int childCount);
+        try {
+            for (var i = 0; i < childCount; i++) {
+                children[i]?.InheritTagsFromParent();
+            }
+        } finally {
+            ReturnChildSnapshot(children);
         }
     }
 

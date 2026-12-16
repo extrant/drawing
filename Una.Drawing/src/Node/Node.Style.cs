@@ -140,13 +140,19 @@ public partial class Node
                 _causedReflow = true;
             }
 
-            foreach (Node child in _childNodes.ToArray()) {
-                if (child.IsDisposed) continue;
+            Node[] children = RentChildSnapshot(out int childCount);
+            try {
+                for (var i = 0; i < childCount; i++) {
+                    Node? child = children[i];
+                    if (child is null || child.IsDisposed) continue;
 
-                if (child.ComputeStyle()) {
-                    result          |= ComputedStyle.CommitResult.LayoutUpdated;
-                    isLayoutUpdated =  true;
+                    if (child.ComputeStyle()) {
+                        result          |= ComputedStyle.CommitResult.LayoutUpdated;
+                        isLayoutUpdated =  true;
+                    }
                 }
+            } finally {
+                ReturnChildSnapshot(children);
             }
 
             // Update snapshot.

@@ -151,11 +151,11 @@ public partial class Node
             return;
         }
 
-        if (_isVisibleSince == 0) _isVisibleSince = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        if (_isVisibleSince == 0) _isVisibleSince = FrameTimeMs;
 
         // Debounce the interactive state to prevent unintentional clicks
         // when toggling visibility on elements on the same position.
-        if (DateTimeOffset.Now.ToUnixTimeMilliseconds() - _isVisibleSince < 100) return;
+        if (FrameTimeMs - _isVisibleSince < 100) return;
 
         _didStartInteractive = true;
 
@@ -255,7 +255,7 @@ public partial class Node
         switch (wasHovered) {
             case false when IsMouseOver:
                 RaiseEvent(OnMouseEnter);
-                _mouseOverStartTime = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+                _mouseOverStartTime = FrameTimeMs;
                 break;
             case true when !IsMouseOver:
                 RaiseEvent(OnMouseLeave);
@@ -269,7 +269,7 @@ public partial class Node
         if (isHovered) {
             if (HasPrimaryInteraction) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
 
-            if (_mouseOverStartTime < DateTimeOffset.Now.ToUnixTimeMilliseconds() - 50) {
+            if (_mouseOverStartTime < FrameTimeMs - 50) {
                 if (!_didStartDelayedMouseEnter) {
                     RaiseEvent(OnDelayedMouseEnter);
                     _didStartDelayedMouseEnter = true;
@@ -295,7 +295,7 @@ public partial class Node
                     RaiseEvent(OnClick);
                     IsMouseDown = false;
                     
-                    var now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+                    var now = FrameTimeMs;
                     if (_lastClickTime > 0 && now - _lastClickTime < 250) {
                         RaiseEvent(OnDoubleClick);
                     }
@@ -424,7 +424,7 @@ public partial class Node
             return;
         }
         
-        var now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        var now = FrameTimeMs;
         if (_tooltipHoverStartTime == 0) {
             _tooltipHoverStartTime = now;
         }

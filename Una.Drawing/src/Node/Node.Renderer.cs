@@ -114,6 +114,8 @@ public partial class Node
         if (ParentNode is not null)
             throw new InvalidOperationException("Cannot render a node that has a parent or is not a root node.");
 
+        FrameTimeMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
         lock (_tagsList) InheritTagsFromParent();
 
         if (!forceSynchronousStyleComputation && UseThreadedStyleComputation) {
@@ -162,10 +164,10 @@ public partial class Node
         CheckDroppableNode();
 
         if (DrawTotalTime == 0) {
-            DrawTotalTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            DrawTotalTime = FrameTimeMs;
             DrawDeltaTime = 0;
         } else {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var now = FrameTimeMs;
             DrawDeltaTime = now - DrawTotalTime;
             DrawTotalTime = now;
         }
@@ -191,7 +193,7 @@ public partial class Node
             return;
         }
 
-        if (_isVisibleSince == 0) _isVisibleSince = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        if (_isVisibleSince == 0) _isVisibleSince = FrameTimeMs;
 
         PushDrawList(drawList);
         BeginOverflowContainer();
@@ -214,7 +216,7 @@ public partial class Node
             );
         }
 
-        ImDrawListPtr childDrawList = _drawLists.LastOrDefault();
+        ImDrawListPtr childDrawList = _drawLists.Count > 0 ? _drawLists[^1] : default;
         if (childDrawList.IsNull) {
             DrawTime = _metricStopwatch.Elapsed.TotalMilliseconds;
             _metricStopwatch.Stop();
@@ -224,8 +226,13 @@ public partial class Node
         if (!IsDisposed) {
             OnDraw(childDrawList);
 
-            foreach (var childNode in _childNodes.ToArray()) {
-                childNode.Draw(childDrawList);
+            Node[] children = RentChildSnapshot(out int childCount);
+            try {
+                for (var i = 0; i < childCount; i++) {
+                    children[i]?.Draw(childDrawList);
+                }
+            } finally {
+                ReturnChildSnapshot(children);
             }
         }
 
@@ -240,6 +247,50 @@ public partial class Node
         DrawTime = _metricStopwatch.Elapsed.TotalMilliseconds;
         _metricStopwatch.Stop();
         DrawDebugBounds(drawList);
+    }
+
+    /// <summary>
+    /// Unix time in milliseconds, sampled once at the start of each root
+    /// node's render pass and shared by all nodes drawn in that pass.
+    /// </summary>
+    internal static long FrameTimeMs { get; private set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    /// <summary>
+    /// Copies the child list into a pooled array, as a cheaper replacement
+    /// for <c>_childNodes.ToArray()</c> in per-frame paths. Entries past a
+    /// concurrent removal may be null. Return it with
+    /// <see cref="ReturnChildSnapshot"/>.
+    /// </summary>
+    private Node[] RentChildSnapshot(out int count)
+    {
+        var list = _childNodes;
+        count = list.Count;
+        if (count == 0) return [];
+
+        Node[] buffer = System.Buffers.ArrayPool<Node>.Shared.Rent(count);
+
+        try {
+            list.CopyTo(buffer, 0);
+        } catch (ArgumentException) {
+            // The list grew between reading its size and copying it. Keep
+            // the result pooled so that it can always be returned.
+            System.Buffers.ArrayPool<Node>.Shared.Return(buffer, true);
+            Node[] copy = list.ToArray();
+            count  = copy.Length;
+            if (count == 0) return [];
+            buffer = System.Buffers.ArrayPool<Node>.Shared.Rent(count);
+            Array.Copy(copy, buffer, count);
+        }
+
+        return buffer;
+    }
+
+    private static void ReturnChildSnapshot(Node[] buffer)
+    {
+        if (buffer.Length == 0) return;
+
+        // Cleared so the pool does not keep disposed nodes alive.
+        System.Buffers.ArrayPool<Node>.Shared.Return(buffer, true);
     }
 
     private bool UpdateTexture()
