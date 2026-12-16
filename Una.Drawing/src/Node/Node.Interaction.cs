@@ -118,6 +118,8 @@ public partial class Node
     public static uint TooltipTextColor { get; set; } = 0xFFCACACA;
     
     private bool   _isInWindowOrInteractiveParent;
+    private bool   _skippedInteractiveWindow;
+    private long   _interactiveDescendantSeenAt;
     private bool   _didStartInteractive;
     private bool   _didStartDelayedMouseEnter;
     private double _mouseOverStartTime;
@@ -126,7 +128,8 @@ public partial class Node
 
     private void SetupInteractive(ImDrawListPtr drawList)
     {
-        _didStartInteractive = false;
+        _didStartInteractive      = false;
+        _skippedInteractiveWindow = false;
 
         ToggleTag("disabled", IsDisabled);
         RenderTooltip();
@@ -156,6 +159,17 @@ public partial class Node
         // Debounce the interactive state to prevent unintentional clicks
         // when toggling visibility on elements on the same position.
         if (FrameTimeMs - _isVisibleSince < 100) return;
+
+        // Perf: an ImGui window is only needed while the cursor can interact
+        // with this node. Away from it, ImGui could not report the item as
+        // hovered, so the non-hovered bookkeeping below is all that happens.
+        bool ancestorSkipped = MarkInteractiveAncestors();
+
+        if (ancestorSkipped || CanSkipInteractiveWindow()) {
+            _skippedInteractiveWindow = true;
+            UpdateIdleInteractiveState();
+            return;
+        }
 
         _didStartInteractive = true;
 
@@ -321,6 +335,76 @@ public partial class Node
             if (ImGui.IsMouseDown(ImGuiMouseButton.Left)) {
                 IsMouseDownOverOtherNode = true;
             }
+        }
+
+        if (IsMouseDownOverOtherNode && !ImGui.IsMouseDown(ImGuiMouseButton.Left)) {
+            IsMouseDownOverOtherNode = false;
+        }
+    }
+
+    /// <summary>
+    /// Distance in pixels around a node within which its interactive window
+    /// is kept alive, so that it already exists (and is known to ImGui as a
+    /// hoverable window) by the time the cursor reaches the node itself.
+    /// </summary>
+    private const float InteractiveWindowProximity = 32f;
+
+    /// <summary>
+    /// True if this node is fully idle and the cursor is far enough away
+    /// that its interactive ImGui window can be skipped for this frame.
+    /// </summary>
+    private bool CanSkipInteractiveWindow()
+    {
+        // Interactive descendants open their ImGui child windows inside this
+        // node's window, so it must exist whenever they might need it.
+        if (FrameTimeMs - _interactiveDescendantSeenAt < 1000) return false;
+
+        if (IsMouseOver || IsMouseDown || IsMiddleMouseDown || IsRightMouseDown || IsDragging || IsFocused) return false;
+        if (DraggedNode != null) return false;
+
+        Vector2 mouse = ImGui.GetIO().MousePos;
+        Vector2 min   = Bounds.PaddingRect.TopLeft - new Vector2(InteractiveWindowProximity);
+        Vector2 max   = Bounds.PaddingRect.BottomRight + new Vector2(InteractiveWindowProximity);
+
+        return mouse.X < min.X || mouse.Y < min.Y || mouse.X > max.X || mouse.Y > max.Y;
+    }
+
+    /// <summary>
+    /// Tells every interactive ancestor that it has an interactive
+    /// descendant. Returns true if one of them skipped its ImGui window in
+    /// this frame, in which case this node has no window to nest in either.
+    /// </summary>
+    private bool MarkInteractiveAncestors()
+    {
+        bool  skipped = false;
+        Node? parent  = ParentNode;
+
+        while (parent != null) {
+            if (parent.IsInteractive) {
+                parent._interactiveDescendantSeenAt =  FrameTimeMs;
+                skipped                             |= parent._skippedInteractiveWindow;
+            }
+
+            parent = parent.ParentNode;
+        }
+
+        return skipped;
+    }
+
+    /// <summary>
+    /// Applies what <see cref="SetupInteractive"/> does for a node that is
+    /// not hovered, without creating an ImGui window for it.
+    /// </summary>
+    private void UpdateIdleInteractiveState()
+    {
+        MouseCursor.RemoveMouseOver(this);
+
+        if (HasTag("hover")) RemoveTag("hover");
+        if (HasTag("focus")) RemoveTag("focus");
+        if (HasTag("active")) RemoveTag("active");
+
+        if (ImGui.IsMouseDown(ImGuiMouseButton.Left)) {
+            IsMouseDownOverOtherNode = true;
         }
 
         if (IsMouseDownOverOtherNode && !ImGui.IsMouseDown(ImGuiMouseButton.Left)) {
